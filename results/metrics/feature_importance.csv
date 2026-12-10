@@ -1,0 +1,7 @@
+Feature,Importance
+numerical__Rain,0.44889476857090865
+numerical__Temperature,0.2504002624633354
+numerical__RH,0.20960819996977398
+numerical__Ws,0.061825427635433194
+categorical__Region_Bejaia,0.01484574822001738
+categorical__Region_Sidi-Bel Abbes,0.01442559314053145
