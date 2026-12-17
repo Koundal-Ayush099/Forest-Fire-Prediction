@@ -3,10 +3,11 @@ import json
 import pandas as pd
 
 from pathlib import Path
-from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
+from functools import lru_cache
 from time import perf_counter
-from fastapi import Request
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from backend.logger import logger
@@ -16,25 +17,41 @@ from backend.schemas import (
     PredictionResponse
 )
 
-from src.prediction import predict_fire, VALID_REGIONS, model
+from src.prediction import (
+    predict_fire,
+    VALID_REGIONS,
+    model
+)
+
+from src.explainability import ModelExplainer
 
 
-# Directory configuration
+# ==========================================
+# DIRECTORY CONFIGURATION
+# ==========================================
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 
 RESULTS_DIR = BASE_DIR / "results" / "metrics"
 
 
-# FastAPI application
+# ==========================================
+# FASTAPI APPLICATION
+# ==========================================
 
 app = FastAPI(
     title="Forest Fire Prediction API",
-    description="Machine Learning based Forest Fire Prediction",
-    version="1.0.0"
+    description=(
+        "Machine Learning based Forest Fire Prediction "
+        "and Explainable AI"
+    ),
+    version="1.1.0"
 )
 
-# Request logging and exception handling
+
+# ==========================================
+# REQUEST LOGGING AND EXCEPTION HANDLING
+# ==========================================
 
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
@@ -42,6 +59,7 @@ async def log_requests(request: Request, call_next):
     start_time = perf_counter()
 
     try:
+
         response = await call_next(request)
 
     except Exception:
@@ -70,11 +88,15 @@ async def log_requests(request: Request, call_next):
     return response
 
 
-# CORS configuration
+# ==========================================
+# CORS CONFIGURATION
+# ==========================================
 
 origins = [
     "http://localhost:5173",
-    "http://127.0.0.1:5173"
+    "http://127.0.0.1:5173",
+    "http://localhost:4173",
+    "http://127.0.0.1:4173"
 ]
 
 app.add_middleware(
@@ -86,38 +108,65 @@ app.add_middleware(
 )
 
 
-# Home endpoint
+# ==========================================
+# CACHED SHAP EXPLANATION ENGINE
+# ==========================================
 
-@app.get("/")
+@lru_cache(maxsize=1)
+def get_explainer():
+    return ModelExplainer()
+
+
+# ==========================================
+# 1. HOME ENDPOINT
+# ==========================================
+
+@app.get("/", tags=["General"])
 def home():
+
     return {
         "message": "Forest Fire Prediction API",
         "status": "online"
     }
 
 
-# Health check endpoint
+# ==========================================
+# 2. HEALTH CHECK ENDPOINT
+# ==========================================
 
-@app.get("/health")
+@app.get("/health", tags=["General"])
 def health():
-    return {"status": "healthy"}
+
+    return {
+        "status": "healthy"
+    }
 
 
-# Supported regions endpoint
+# ==========================================
+# 3. SUPPORTED REGIONS ENDPOINT
+# ==========================================
 
-@app.get("/regions")
+@app.get("/regions", tags=["General"])
 def get_regions():
+
     return {
         "regions": VALID_REGIONS
     }
 
 
-# Prediction endpoint
+# ==========================================
+# 4. PREDICTION ENDPOINT
+# ==========================================
 
-@app.post("/predict", response_model=PredictionResponse)
+@app.post(
+    "/predict",
+    response_model=PredictionResponse,
+    tags=["Prediction"]
+)
 def prediction(request: PredictionRequest):
 
     if request.region not in VALID_REGIONS:
+
         raise HTTPException(
             status_code=422,
             detail="Unsupported region"
@@ -134,32 +183,40 @@ def prediction(request: PredictionRequest):
     return result
 
 
-# Model metrics endpoint
+# ==========================================
+# 5. MODEL METRICS ENDPOINT
+# ==========================================
 
-@app.get("/metrics")
+@app.get("/metrics", tags=["Analytics"])
 def get_metrics():
 
     file_path = RESULTS_DIR / "model_metrics.json"
 
     if not file_path.exists():
+
         raise HTTPException(
             status_code=503,
             detail="Model metrics are unavailable"
         )
 
     with open(file_path, "r", encoding="utf-8") as file:
+
         metrics = json.load(file)
 
     return metrics
 
-# Feature importance endpoint
 
-@app.get("/feature-importance")
+# ==========================================
+# 6. FEATURE IMPORTANCE ENDPOINT
+# ==========================================
+
+@app.get("/feature-importance", tags=["Explainability"])
 def get_feature_importance():
 
     file_path = RESULTS_DIR / "feature_importance.csv"
 
     if not file_path.exists():
+
         raise HTTPException(
             status_code=503,
             detail="Feature importance is unavailable"
@@ -173,19 +230,27 @@ def get_feature_importance():
         "features": df.to_dict(orient="records")
     }
 
-# Model information endpoint
 
-@app.get("/model-info")
+# ==========================================
+# 7. MODEL INFORMATION ENDPOINT
+# ==========================================
+
+@app.get("/model-info", tags=["Model Information"])
 def get_model_info():
 
     classifier = model.named_steps["classifier"]
 
     return {
         "project": "Forest Fire Prediction",
+
         "model": "Random Forest",
+
         "algorithm": type(classifier).__name__,
+
         "model_type": "Binary Classification",
+
         "framework": "Scikit-learn",
+
         "parameters": {
             "n_estimators": classifier.n_estimators,
             "max_depth": classifier.max_depth,
@@ -193,13 +258,54 @@ def get_model_info():
             "min_samples_leaf": classifier.min_samples_leaf,
             "max_features": classifier.max_features
         },
+
         "features": model.feature_names_in_.tolist(),
+
         "supported_regions": VALID_REGIONS,
+
         "classes": {
             "0": "No Fire",
             "1": "Fire"
         },
+
         "intended_use": "Educational research prototype"
     }
+
+
+# ==========================================
+# 8. SHAP EXPLANATION ENDPOINT
+# ==========================================
+
+@app.post("/explain", tags=["Explainability"])
+def explain_prediction(request: PredictionRequest):
+
+    # Validate the supported region
+
+    if request.region not in VALID_REGIONS:
+
+        raise HTTPException(
+            status_code=422,
+            detail="Unsupported region"
+        )
+
+    # Construct model-compatible input
+
+    record = pd.DataFrame([{
+        "Temperature": request.temperature,
+        "RH": request.humidity,
+        "Ws": request.wind_speed,
+        "Rain": request.rainfall,
+        "Region": request.region
+    }])
+
+    # Retrieve the cached SHAP engine
+
+    explainer = get_explainer()
+
+    # Generate individual prediction explanation
+
+    explanation = explainer.explain(record)
+
+    return explanation
 
 
