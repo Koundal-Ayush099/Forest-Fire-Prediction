@@ -1,0 +1,20 @@
+{
+    "Random Forest": {
+        "accuracy": 0.84,
+        "precision": 0.8095,
+        "recall": 0.8095,
+        "f1_score": 0.8095,
+        "roc_auc": 0.9392,
+        "average_precision": 0.911,
+        "log_loss": 0.3356
+    },
+    "XGBoost": {
+        "accuracy": 0.82,
+        "precision": 0.8,
+        "recall": 0.7619,
+        "f1_score": 0.7805,
+        "roc_auc": 0.9409,
+        "average_precision": 0.9164,
+        "log_loss": 0.3721
+    }
+}
